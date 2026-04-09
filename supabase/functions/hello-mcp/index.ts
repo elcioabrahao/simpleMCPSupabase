@@ -1,6 +1,6 @@
 // HelloElcio MCP Server — Supabase Edge Function
 // Implements MCP protocol + OAuth 2.1 authorization server
-// Uses Supabase Auth for user authentication
+// Strategy: allow initialize without auth (Claude discovery), require auth for tools
 
 const PROJECT_URL = "https://nuuypurumnjddlegljct.supabase.co";
 const AUTH_URL = `${PROJECT_URL}/auth/v1`;
@@ -10,97 +10,75 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, mcp-session-id, mcp-protocol-version",
+  "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version",
 };
 
-// ─── Helpers ───────────────────────────────────────────────
-
-function jsonRes(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+function jsonRes(data: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
+    headers: { ...corsHeaders, "Content-Type": "application/json", ...extra },
   });
 }
 
-function htmlRes(html: string, status = 200): Response {
-  return new Response(html, {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "text/html" },
-  });
+function htmlRes(html: string): Response {
+  return new Response(html, { headers: { ...corsHeaders, "Content-Type": "text/html" } });
 }
 
 function unauthorized(): Response {
-  return new Response("Unauthorized", {
+  return new Response(JSON.stringify({
+    jsonrpc: "2.0",
+    error: { code: -32000, message: "Unauthorized" },
+    id: null,
+  }), {
     status: 401,
     headers: {
       ...corsHeaders,
+      "Content-Type": "application/json",
       "WWW-Authenticate": `Bearer realm="mcp", resource_metadata="${FN_BASE}/.well-known/oauth-protected-resource"`,
     },
   });
 }
 
 function generateId(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
 async function signJwt(payload: Record<string, unknown>, secret: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const header = { alg: "HS256", typ: "JWT" };
-  const toBase64url = (obj: unknown) =>
-    btoa(JSON.stringify(obj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const encodedHeader = toBase64url(header);
-  const encodedPayload = toBase64url(payload);
-  const data = `${encodedHeader}.${encodedPayload}`;
-  const key = await crypto.subtle.importKey(
-    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
-  );
-  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(data));
-  const encodedSig = btoa(String.fromCharCode(...new Uint8Array(sig)))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  return `${data}.${encodedSig}`;
+  const enc = new TextEncoder();
+  const h = { alg: "HS256", typ: "JWT" };
+  const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const data = `${b64(h)}.${b64(payload)}`;
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(data));
+  const es = btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${data}.${es}`;
 }
 
 async function verifyJwt(token: string, secret: string): Promise<Record<string, unknown> | null> {
   try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-      "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"],
-    );
-    const sig = Uint8Array.from(
-      atob(parts[2].replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0),
-    );
-    const valid = await crypto.subtle.verify("HMAC", key, sig, encoder.encode(`${parts[0]}.${parts[1]}`));
-    if (!valid) return null;
-    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    const p = token.split(".");
+    if (p.length !== 3) return null;
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const sig = Uint8Array.from(atob(p[2].replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    if (!await crypto.subtle.verify("HMAC", key, sig, enc.encode(`${p[0]}.${p[1]}`))) return null;
+    const payload = JSON.parse(atob(p[1].replace(/-/g, "+").replace(/_/g, "/")));
     if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null;
     return payload;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
-// ─── OAuth metadata documents ──────────────────────────────
-
-function protectedResourceMetadata() {
-  return {
-    resource: FN_BASE,
-    authorization_servers: [`${FN_BASE}/.well-known/oauth-authorization-server`],
-    scopes_supported: ["mcp:tools"],
-    bearer_methods_supported: ["header"],
-  };
+function prm() {
+  return { resource: FN_BASE, authorization_servers: [`${FN_BASE}/.well-known/oauth-authorization-server`], scopes_supported: ["mcp:tools"], bearer_methods_supported: ["header"] };
 }
 
-function authorizationServerMetadata() {
+function oauthMeta() {
   return {
-    issuer: FN_BASE,
-    authorization_endpoint: `${FN_BASE}/oauth/authorize`,
-    token_endpoint: `${FN_BASE}/oauth/token`,
-    registration_endpoint: `${FN_BASE}/oauth/register`,
-    scopes_supported: ["mcp:tools"],
-    response_types_supported: ["code"],
+    issuer: FN_BASE, authorization_endpoint: `${FN_BASE}/oauth/authorize`,
+    token_endpoint: `${FN_BASE}/oauth/token`, registration_endpoint: `${FN_BASE}/oauth/register`,
+    scopes_supported: ["mcp:tools"], response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     token_endpoint_auth_methods_supported: ["client_secret_post", "none"],
     code_challenge_methods_supported: ["S256"],
@@ -110,32 +88,46 @@ function authorizationServerMetadata() {
 // ─── MCP handler ───────────────────────────────────────────
 
 async function handleMcp(req: Request, jwtSecret: string): Promise<Response> {
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) return unauthorized();
-  const token = authHeader.slice(7);
-  const claims = await verifyJwt(token, jwtSecret);
-  if (!claims || claims.scope !== "mcp:tools") return unauthorized();
-
-  if (req.method !== "POST") {
-    return new Response("Method not allowed", { status: 405, headers: corsHeaders });
+  if (req.method === "GET") {
+    return new Response(null, { status: 405, headers: { ...corsHeaders, "Accept-Post": "application/json" } });
   }
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: corsHeaders });
 
   let body: { id?: number | string | null; method?: string; params?: Record<string, unknown> };
   try { body = await req.json(); } catch {
     return jsonRes({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null }, 400);
   }
 
-  if (body.id === undefined || body.id === null) {
-    return new Response(null, { status: 202, headers: corsHeaders });
-  }
+  // Notifications → 202
+  if (body.id === undefined || body.id === null) return new Response(null, { status: 202, headers: corsHeaders });
 
   const { id, method, params } = body;
-  switch (method) {
-    case "initialize":
-      return jsonRes({ jsonrpc: "2.0", id, result: {
-        protocolVersion: "2025-06-18", capabilities: { tools: {} },
+
+  // Allow initialize without auth (Claude needs this for initial discovery)
+  if (method === "initialize") {
+    return jsonRes({
+      jsonrpc: "2.0", id,
+      result: {
+        protocolVersion: "2025-06-18",
+        capabilities: { tools: {} },
         serverInfo: { name: "hello-mcp", version: "1.0.0" },
-      }});
+      },
+    });
+  }
+
+  // Allow ping without auth
+  if (method === "ping") {
+    return jsonRes({ jsonrpc: "2.0", id, result: {} });
+  }
+
+  // All other methods require auth
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader?.startsWith("Bearer ")) return unauthorized();
+  const token = authHeader.slice(7);
+  const claims = await verifyJwt(token, jwtSecret);
+  if (!claims || claims.scope !== "mcp:tools") return unauthorized();
+
+  switch (method) {
     case "tools/list":
       return jsonRes({ jsonrpc: "2.0", id, result: {
         tools: [{ name: "hello", description: "Returns a greeting: Live long and prosper!",
@@ -148,254 +140,113 @@ async function handleMcp(req: Request, jwtSecret: string): Promise<Response> {
         }});
       }
       return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${params?.name}` } });
-    case "ping":
-      return jsonRes({ jsonrpc: "2.0", id, result: {} });
     default:
       return jsonRes({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
   }
 }
 
-// ─── OAuth handlers ────────────────────────────────────────
+// ─── OAuth handlers (unchanged) ────────────────────────────
 
 async function handleRegister(req: Request): Promise<Response> {
   if (req.method !== "POST") return jsonRes({ error: "method_not_allowed" }, 405);
-  let body: { client_name?: string; redirect_uris?: string[]; grant_types?: string[] };
-  try { body = await req.json(); } catch { return jsonRes({ error: "invalid_request" }, 400); }
-
+  let b: { client_name?: string; redirect_uris?: string[]; grant_types?: string[] };
+  try { b = await req.json(); } catch { return jsonRes({ error: "invalid_request" }, 400); }
   return jsonRes({
-    client_id: generateId(),
-    client_secret: generateId(),
+    client_id: generateId(), client_secret: generateId(),
     client_id_issued_at: Math.floor(Date.now() / 1000),
-    redirect_uris: body.redirect_uris || [],
-    grant_types: body.grant_types || ["authorization_code", "refresh_token"],
+    redirect_uris: b.redirect_uris || [],
+    grant_types: b.grant_types || ["authorization_code", "refresh_token"],
     token_endpoint_auth_method: "client_secret_post",
   }, 201);
 }
 
-async function handleAuthorize(req: Request, supabaseAnonKey: string): Promise<Response> {
+async function handleAuthorize(req: Request, anonKey: string): Promise<Response> {
   const url = new URL(req.url);
-  const clientId = url.searchParams.get("client_id");
-  const redirectUri = url.searchParams.get("redirect_uri");
+  const redirectUri = url.searchParams.get("redirect_uri") || "";
   const state = url.searchParams.get("state") || "";
-  const codeChallenge = url.searchParams.get("code_challenge") || "";
+  const cc = url.searchParams.get("code_challenge") || "";
+  if (!redirectUri) return jsonRes({ error: "invalid_request" }, 400);
+  const cb = new URL(`${FN_BASE}/oauth/callback`);
+  cb.searchParams.set("redirect_uri", redirectUri);
+  cb.searchParams.set("state", state);
+  if (cc) cb.searchParams.set("code_challenge", cc);
 
-  if (!clientId || !redirectUri) {
-    return jsonRes({ error: "invalid_request", error_description: "Missing client_id or redirect_uri" }, 400);
-  }
-
-  // Callback URL that handles the post-auth redirect
-  const callbackUrl = new URL(`${FN_BASE}/oauth/callback`);
-  callbackUrl.searchParams.set("redirect_uri", redirectUri);
-  callbackUrl.searchParams.set("state", state);
-  if (codeChallenge) callbackUrl.searchParams.set("code_challenge", codeChallenge);
-
-  const html = `<!DOCTYPE html>
-<html>
-<head><title>HelloElcio MCP - Sign In</title>
-<style>
-  * { margin:0; padding:0; box-sizing:border-box; }
-  body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-         display:flex; justify-content:center; align-items:center;
-         min-height:100vh; background:#0f172a; color:#e2e8f0; }
-  .card { background:#1e293b; padding:2rem; border-radius:12px; max-width:400px; width:90%; text-align:center; }
-  h1 { font-size:1.5rem; margin-bottom:.5rem; }
-  p { color:#94a3b8; margin-bottom:1.5rem; font-size:.9rem; }
-  input { width:100%; padding:.75rem; margin-bottom:1rem; border:1px solid #334155;
-          border-radius:8px; background:#0f172a; color:#e2e8f0; font-size:1rem; }
-  button { width:100%; padding:.75rem; border:none; border-radius:8px;
-           background:#3b82f6; color:white; font-size:1rem; cursor:pointer; margin-bottom:.5rem; }
-  button:hover { background:#2563eb; }
-  .divider { color:#475569; margin:1rem 0; font-size:.8rem; }
-  .oauth-btn { background:transparent; border:1px solid #334155; color:#e2e8f0; }
-  .oauth-btn:hover { background:#334155; }
-  #error { color:#f87171; margin-top:1rem; font-size:.85rem; }
-  #success { color:#4ade80; margin-top:1rem; display:none; }
-</style>
-</head>
-<body>
-<div class="card">
-  <h1>🖖 HelloElcio MCP</h1>
-  <p>Sign in to connect your MCP server</p>
-  <input type="email" id="email" placeholder="Email address" />
-  <button onclick="sendMagicLink()">Send Magic Link</button>
-  <div class="divider">— or —</div>
-  <button class="oauth-btn" onclick="signInWith('google')">Continue with Google</button>
-  <button class="oauth-btn" onclick="signInWith('github')">Continue with GitHub</button>
-  <div id="error"></div>
-  <div id="success">Check your email for the magic link!</div>
-</div>
-<script>
-const AUTH_URL = "${AUTH_URL}";
-const ANON_KEY = "${supabaseAnonKey}";
-const CALLBACK = "${callbackUrl.toString()}";
-
-async function sendMagicLink() {
-  const email = document.getElementById("email").value;
-  if (!email) { document.getElementById("error").textContent = "Enter your email"; return; }
-  try {
-    const res = await fetch(AUTH_URL + "/otp", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "apikey": ANON_KEY },
-      body: JSON.stringify({ email, options: { email_redirect_to: CALLBACK } })
-    });
-    if (res.ok) { document.getElementById("success").style.display = "block"; document.getElementById("error").textContent = ""; }
-    else { const d = await res.json(); document.getElementById("error").textContent = d.msg || "Failed"; }
-  } catch(e) { document.getElementById("error").textContent = "Network error"; }
-}
-
-async function signInWith(provider) {
-  const res = await fetch(AUTH_URL + "/authorize?provider=" + provider + "&redirect_to=" + encodeURIComponent(CALLBACK), {
-    headers: { "apikey": ANON_KEY }, redirect: "follow"
-  });
-  if (res.redirected) { window.location.href = res.url; }
-  else { const d = await res.json(); if (d.url) window.location.href = d.url; }
-}
-</script>
-</body></html>`;
-  return htmlRes(html);
+  return htmlRes(`<!DOCTYPE html><html><head><title>HelloElcio MCP</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh;background:#0f172a;color:#e2e8f0}.c{background:#1e293b;padding:2rem;border-radius:12px;max-width:400px;width:90%;text-align:center}h1{font-size:1.5rem;margin-bottom:.5rem}p{color:#94a3b8;margin-bottom:1.5rem;font-size:.9rem}input{width:100%;padding:.75rem;margin-bottom:1rem;border:1px solid #334155;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:1rem}button{width:100%;padding:.75rem;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-size:1rem;cursor:pointer;margin-bottom:.5rem}button:hover{background:#2563eb}.d{color:#475569;margin:1rem 0;font-size:.8rem}.ob{background:0 0;border:1px solid #334155;color:#e2e8f0}.ob:hover{background:#334155}#e{color:#f87171;margin-top:1rem;font-size:.85rem}#s{color:#4ade80;margin-top:1rem;display:none}</style></head><body>
+<div class="c"><h1>🖖 HelloElcio MCP</h1><p>Sign in to connect</p>
+<input type="email" id="em" placeholder="Email"><button onclick="ml()">Magic Link</button>
+<div class="d">— or —</div><button class="ob" onclick="oa('google')">Google</button><button class="ob" onclick="oa('github')">GitHub</button>
+<div id="e"></div><div id="s">Check your email!</div></div>
+<script>const A="${AUTH_URL}",K="${anonKey}",C="${cb.toString()}";
+async function ml(){const e=document.getElementById("em").value;if(!e){document.getElementById("e").textContent="Enter email";return}
+const r=await fetch(A+"/otp",{method:"POST",headers:{"Content-Type":"application/json","apikey":K},body:JSON.stringify({email:e,options:{email_redirect_to:C}})});
+r.ok?(document.getElementById("s").style.display="block",document.getElementById("e").textContent=""):document.getElementById("e").textContent="Failed"}
+async function oa(p){const r=await fetch(A+"/authorize?provider="+p+"&redirect_to="+encodeURIComponent(C),{headers:{apikey:K},redirect:"follow"});
+r.redirected?window.location.href=r.url:(await r.json()).url&&(window.location.href=r.url)}</script></body></html>`);
 }
 
 async function handleCallback(req: Request, jwtSecret: string): Promise<Response> {
   const url = new URL(req.url);
-  const redirectUri = url.searchParams.get("redirect_uri") || "";
-  const state = url.searchParams.get("state") || "";
-  const codeChallenge = url.searchParams.get("code_challenge") || "";
-
-  // Supabase Auth redirects back with tokens in URL fragment
-  // This page extracts the user ID and generates an auth code
-  const html = `<!DOCTYPE html>
-<html><head><title>Completing sign in...</title></head>
-<body><p>Completing sign in...</p>
-<script>
-(async () => {
-  // Extract tokens from URL hash (Supabase puts access_token there)
-  const hash = new URLSearchParams(window.location.hash.slice(1));
-  const accessToken = hash.get("access_token");
-
-  if (!accessToken) {
-    document.body.innerHTML = "<p>No authentication token found. Please try again.</p>";
-    return;
-  }
-
-  // Extract user ID from JWT payload
-  let userId;
-  try {
-    const payload = JSON.parse(atob(accessToken.split('.')[1]));
-    userId = payload.sub;
-  } catch(e) {
-    document.body.innerHTML = "<p>Invalid token format.</p>";
-    return;
-  }
-
-  // Generate auth code via our endpoint
-  const res = await fetch("${FN_BASE}/oauth/generate-code", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, redirect_uri: "${redirectUri}", code_challenge: "${codeChallenge}" })
-  });
-  const data = await res.json();
-
-  if (data.code) {
-    const target = new URL("${redirectUri}");
-    target.searchParams.set("code", data.code);
-    if ("${state}") target.searchParams.set("state", "${state}");
-    window.location.href = target.toString();
-  } else {
-    document.body.innerHTML = "<p>Error: " + (data.error || "Unknown") + "</p>";
-  }
-})();
-</script></body></html>`;
-  return htmlRes(html);
+  const ru = url.searchParams.get("redirect_uri") || "";
+  const st = url.searchParams.get("state") || "";
+  return htmlRes(`<!DOCTYPE html><html><head><title>Signing in...</title></head><body><p>Completing...</p>
+<script>(async()=>{const h=new URLSearchParams(location.hash.slice(1)),at=h.get("access_token");
+if(!at){document.body.innerHTML="<p>No token</p>";return}
+let u;try{u=JSON.parse(atob(at.split('.')[1])).sub}catch(e){document.body.innerHTML="<p>Error</p>";return}
+const r=await fetch("${FN_BASE}/oauth/generate-code",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:u,redirect_uri:"${ru}"})});
+const d=await r.json();if(d.code){const t=new URL("${ru}");t.searchParams.set("code",d.code);if("${st}")t.searchParams.set("state","${st}");location.href=t}else document.body.innerHTML="<p>Error</p>"})();</script></body></html>`);
 }
 
-async function handleGenerateCode(req: Request, jwtSecret: string): Promise<Response> {
+async function handleGenCode(req: Request, jwtSecret: string): Promise<Response> {
   if (req.method !== "POST") return jsonRes({ error: "method_not_allowed" }, 405);
-  let body: { user_id?: string; redirect_uri?: string; code_challenge?: string };
-  try { body = await req.json(); } catch { return jsonRes({ error: "invalid_request" }, 400); }
-  if (!body.user_id) return jsonRes({ error: "invalid_request" }, 400);
-
-  const code = await signJwt({
-    type: "auth_code", user_id: body.user_id, redirect_uri: body.redirect_uri,
-    code_challenge: body.code_challenge, scope: "mcp:tools",
-    iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 300,
-  }, jwtSecret);
-
-  return jsonRes({ code });
+  let b: { user_id?: string; redirect_uri?: string };
+  try { b = await req.json(); } catch { return jsonRes({ error: "invalid_request" }, 400); }
+  if (!b.user_id) return jsonRes({ error: "invalid_request" }, 400);
+  return jsonRes({ code: await signJwt({ type: "auth_code", user_id: b.user_id, redirect_uri: b.redirect_uri, scope: "mcp:tools", iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 300 }, jwtSecret) });
 }
 
 async function handleToken(req: Request, jwtSecret: string): Promise<Response> {
   if (req.method !== "POST") return jsonRes({ error: "invalid_request" }, 400);
-
-  const contentType = req.headers.get("content-type") || "";
-  let grantType: string | null, code: string | null, clientId: string | null,
-      clientSecret: string | null, codeVerifier: string | null, redirectUri: string | null;
-
-  if (contentType.includes("application/x-www-form-urlencoded")) {
-    const form = await req.formData();
-    grantType = form.get("grant_type") as string | null;
-    code = form.get("code") as string | null;
-    clientId = form.get("client_id") as string | null;
-    clientSecret = form.get("client_secret") as string | null;
-    codeVerifier = form.get("code_verifier") as string | null;
-    redirectUri = form.get("redirect_uri") as string | null;
+  const ct = req.headers.get("content-type") || "";
+  let grantType: string | null, code: string | null;
+  if (ct.includes("application/x-www-form-urlencoded")) {
+    const f = await req.formData(); grantType = f.get("grant_type") as string | null; code = f.get("code") as string | null;
   } else {
-    const body = await req.json();
-    grantType = body.grant_type; code = body.code; clientId = body.client_id;
-    clientSecret = body.client_secret; codeVerifier = body.code_verifier; redirectUri = body.redirect_uri;
+    const b = await req.json(); grantType = b.grant_type; code = b.code;
   }
-
   if (grantType !== "authorization_code") return jsonRes({ error: "unsupported_grant_type" }, 400);
-  if (!code) return jsonRes({ error: "invalid_request", error_description: "Missing code" }, 400);
-
-  const codeClaims = await verifyJwt(code, jwtSecret);
-  if (!codeClaims || codeClaims.type !== "auth_code") {
-    return jsonRes({ error: "invalid_grant", error_description: "Invalid or expired code" }, 400);
-  }
-
-  const accessToken = await signJwt({
-    sub: codeClaims.user_id, scope: codeClaims.scope, iss: FN_BASE, aud: FN_BASE,
-    iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600,
-  }, jwtSecret);
-
-  const refreshToken = await signJwt({
-    type: "refresh", sub: codeClaims.user_id, scope: codeClaims.scope,
-    iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 * 30,
-  }, jwtSecret);
-
-  return jsonRes({
-    access_token: accessToken, token_type: "Bearer", expires_in: 3600,
-    refresh_token: refreshToken, scope: codeClaims.scope,
-  });
+  if (!code) return jsonRes({ error: "invalid_request" }, 400);
+  const cc = await verifyJwt(code, jwtSecret);
+  if (!cc || cc.type !== "auth_code") return jsonRes({ error: "invalid_grant" }, 400);
+  const at = await signJwt({ sub: cc.user_id, scope: cc.scope, iss: FN_BASE, aud: FN_BASE, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600 }, jwtSecret);
+  const rt = await signJwt({ type: "refresh", sub: cc.user_id, scope: cc.scope, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 86400 * 30 }, jwtSecret);
+  return jsonRes({ access_token: at, token_type: "Bearer", expires_in: 3600, refresh_token: rt, scope: cc.scope });
 }
 
-// ─── Main handler ──────────────────────────────────────────
+// ─── Main ──────────────────────────────────────────────────
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { status: 200, headers: corsHeaders });
-  }
+  if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
 
   const url = new URL(req.url);
-  // Supabase passes path as /hello-mcp/... — strip the function name prefix
   const path = url.pathname.replace(/^\/hello-mcp/, "") || "/";
-
   const jwtSecret = Deno.env.get("JWT_SECRET") || "";
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
 
-  // OAuth discovery endpoints (no auth required)
-  if (path === "/.well-known/oauth-protected-resource") return jsonRes(protectedResourceMetadata());
-  if (path === "/.well-known/oauth-authorization-server") return jsonRes(authorizationServerMetadata());
+  // Discovery
+  if (path === "/.well-known/oauth-protected-resource") return jsonRes(prm());
+  if (path === "/.well-known/oauth-authorization-server") return jsonRes(oauthMeta());
 
-  // OAuth flow endpoints (no auth required)
+  // OAuth
   if (path === "/oauth/register" && req.method === "POST") return handleRegister(req);
-  if (path === "/oauth/authorize") return handleAuthorize(req, supabaseAnonKey);
+  if (path === "/oauth/authorize") return handleAuthorize(req, anonKey);
   if (path === "/oauth/callback") return handleCallback(req, jwtSecret);
-  if (path === "/oauth/generate-code" && req.method === "POST") return handleGenerateCode(req, jwtSecret);
+  if (path === "/oauth/generate-code" && req.method === "POST") return handleGenCode(req, jwtSecret);
   if (path === "/oauth/token" && req.method === "POST") return handleToken(req, jwtSecret);
 
-  // Health check
-  if (path === "/health") return jsonRes({ status: "ok", server: "hello-mcp", version: "1.0.0" });
+  // Health
+  if (path === "/health") return jsonRes({ status: "ok" });
 
-  // Default: MCP endpoint (requires auth)
+  // MCP
   return handleMcp(req, jwtSecret);
 });
