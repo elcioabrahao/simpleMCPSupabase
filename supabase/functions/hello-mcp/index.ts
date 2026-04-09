@@ -1,6 +1,5 @@
-import { McpServer } from "npm:@modelcontextprotocol/sdk/dist/esm/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "npm:@modelcontextprotocol/sdk/dist/esm/server/webStandardStreamableHttp.js";
-import { z } from "npm:zod";
+// HelloElcio MCP Server — Supabase Edge Function
+// Hand-rolled MCP protocol (no SDK dependency for Deno compatibility)
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -8,98 +7,103 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, mcp-session-id, mcp-protocol-version",
 };
 
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function unauthorized(): Response {
+  return new Response("Unauthorized", { status: 401, headers: corsHeaders });
+}
+
 Deno.serve(async (req: Request): Promise<Response> => {
-  // Handle CORS preflight
+  // CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 200, headers: corsHeaders });
   }
 
-  // Validate Bearer token
+  // Auth check
   const authHeader = req.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return new Response("Unauthorized", {
-      status: 401,
-      headers: corsHeaders,
-    });
-  }
+  if (!authHeader?.startsWith("Bearer ")) return unauthorized();
   const token = authHeader.slice(7);
-  const expectedKey = Deno.env.get("MCP_API_KEY");
-  if (!expectedKey || token !== expectedKey) {
-    return new Response("Unauthorized", {
-      status: 401,
-      headers: corsHeaders,
-    });
-  }
+  const expected = Deno.env.get("MCP_API_KEY");
+  if (!expected || token !== expected) return unauthorized();
 
-  // Only POST allowed (stateless mode)
+  // Only POST
   if (req.method !== "POST") {
-    return new Response("Method not allowed", {
-      status: 405,
-      headers: corsHeaders,
-    });
+    return new Response("Method not allowed", { status: 405, headers: corsHeaders });
   }
 
-  // Read body for notification detection
-  const bodyText = await req.text();
-  let parsedBody: { id?: unknown } | null = null;
+  // Parse body
+  let body: { jsonrpc?: string; id?: number | string | null; method?: string; params?: Record<string, unknown> };
   try {
-    parsedBody = JSON.parse(bodyText);
+    body = await req.json();
   } catch {
-    return new Response(
-      JSON.stringify({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null }),
-      { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-    );
+    return jsonResponse({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null }, 400);
   }
 
-  // JSON-RPC notifications have no id field → return 202 with no body
-  if (parsedBody && !("id" in parsedBody)) {
+  // Notifications (no id) → 202
+  if (body.id === undefined || body.id === null) {
     return new Response(null, { status: 202, headers: corsHeaders });
   }
 
-  // Create fresh transport and server per request (stateless mode)
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-  });
+  const { id, method, params } = body;
 
-  const server = new McpServer({ name: "hello-mcp", version: "1.0.0" });
+  // Route methods
+  switch (method) {
+    case "initialize":
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "hello-mcp", version: "1.0.0" },
+        },
+      });
 
-  // Register the hello tool
-  server.registerTool(
-    "hello",
-    {
-      description: "Returns a greeting",
-      inputSchema: {},
-    },
-    async () => ({
-      content: [{ type: "text" as const, text: "Live long and prosper!" }],
-      isError: false,
-    }),
-  );
+    case "tools/list":
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          tools: [
+            {
+              name: "hello",
+              description: "Returns a greeting: Live long and prosper!",
+              inputSchema: { type: "object", properties: {}, required: [] },
+            },
+          ],
+        },
+      });
 
-  try {
-    await server.connect(transport);
+    case "tools/call":
+      if (params?.name === "hello") {
+        return jsonResponse({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text: "Live long and prosper!" }],
+            isError: false,
+          },
+        });
+      }
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32602, message: `Unknown tool: ${params?.name}` },
+      });
 
-    // Reconstruct request with unconsumed body for transport
-    const reconstructedReq = new Request(req.url, {
-      method: req.method,
-      headers: req.headers,
-      body: bodyText,
-    });
+    case "ping":
+      return jsonResponse({ jsonrpc: "2.0", id, result: {} });
 
-    const response = await transport.handleRequest(reconstructedReq);
-
-    // Add CORS headers to transport response
-    const headers = new Headers(response.headers);
-    for (const [key, value] of Object.entries(corsHeaders)) {
-      headers.set(key, value);
-    }
-
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
-  } finally {
-    await server.close();
+    default:
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32601, message: `Method not found: ${method}` },
+      });
   }
 });
