@@ -32,7 +32,10 @@
 9. Notifications (e.g., `notifications/initialized`) return 202 with no body
 10. Supabase config.toml has verify_jwt = false so the gateway doesn't block MCP requests
 
-**Plans**: TBD
+**Plans**: 1 plan
+
+Plans:
+- [ ] 01-core-mcp-server-01-PLAN.md — Implement MCP server function with auth and CORS
 
 ### Phase 2: Deployment & Claude Integration
 
@@ -55,7 +58,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Core MCP Server | 0/TBD | Not started | - |
+| 1. Core MCP Server | 0/1 | Planning complete | - |
 | 2. Deployment & Claude Integration | 0/TBD | Not started | - |
 
 ## Coverage
