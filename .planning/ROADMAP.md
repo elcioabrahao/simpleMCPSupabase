@@ -52,7 +52,10 @@ Plans:
 4. User can see "Live long and prosper!" response from Claude when invoking the connected tool
 5. README contains step-by-step instructions covering local setup, Supabase deployment, environment variable configuration, and Claude connector setup
 
-**Plans**: TBD
+**Plans**: 1 plan
+
+Plans:
+- [ ] 02-deployment-and-claude-integration-01-PLAN.md — Create README.md and verify Claude integration
 
 ## Progress Table
 
