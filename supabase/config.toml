@@ -1,0 +1,2 @@
+[functions.hello-mcp]
+verify_jwt = false
