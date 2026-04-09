@@ -65,32 +65,29 @@ Explicitly excluded. Documented to prevent scope creep.
 
 ## Traceability
 
-Which phases cover which requirements. Updated during roadmap creation.
+Roadmap: `.planning/ROADMAP.md`
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| MCP-01 | Phase 1 | Pending |
-| MCP-02 | Phase 1 | Pending |
-| MCP-03 | Phase 1 | Pending |
-| MCP-04 | Phase 1 | Pending |
-| MCP-05 | Phase 1 | Pending |
-| AUTH-01 | Phase 1 | Pending |
-| AUTH-02 | Phase 1 | Pending |
-| AUTH-03 | Phase 1 | Pending |
-| AUTH-04 | Phase 1 | Pending |
-| TRANS-01 | Phase 1 | Pending |
-| TRANS-02 | Phase 1 | Pending |
-| TRANS-03 | Phase 1 | Pending |
-| TRANS-04 | Phase 1 | Pending |
-| DOC-01 | Phase 2 | Pending |
-| DOC-02 | Phase 2 | Pending |
-| DOC-03 | Phase 2 | Pending |
-| DOC-04 | Phase 2 | Pending |
+| MCP-01 | Phase 1: Core MCP Server | Pending |
+| MCP-02 | Phase 1: Core MCP Server | Pending |
+| MCP-03 | Phase 1: Core MCP Server | Pending |
+| MCP-04 | Phase 1: Core MCP Server | Pending |
+| MCP-05 | Phase 1: Core MCP Server | Pending |
+| AUTH-01 | Phase 1: Core MCP Server | Pending |
+| AUTH-02 | Phase 1: Core MCP Server | Pending |
+| AUTH-03 | Phase 1: Core MCP Server | Pending |
+| AUTH-04 | Phase 1: Core MCP Server | Pending |
+| TRANS-01 | Phase 1: Core MCP Server | Pending |
+| TRANS-02 | Phase 1: Core MCP Server | Pending |
+| TRANS-03 | Phase 1: Core MCP Server | Pending |
+| TRANS-04 | Phase 1: Core MCP Server | Pending |
+| DOC-01 | Phase 2: Deployment & Claude Integration | Pending |
+| DOC-02 | Phase 2: Deployment & Claude Integration | Pending |
+| DOC-03 | Phase 2: Deployment & Claude Integration | Pending |
+| DOC-04 | Phase 2: Deployment & Claude Integration | Pending |
 
-**Coverage:**
-- v1 requirements: 17 total
-- Mapped to phases: 17
-- Unmapped: 0 ✓
+**Coverage: 17/17 v1 requirements mapped ✓**
 
 ---
 *Requirements defined: 2026-04-09*
