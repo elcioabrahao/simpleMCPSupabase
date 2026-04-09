@@ -1,132 +1,192 @@
 # HelloElcio MCP Server
 
-A minimal MCP (Model Context Protocol) server template using Supabase Functions, designed to connect with Claude Console. This project serves as a starting point for building MCP-compatible tools on Supabase's serverless platform.
+A minimal, secure MCP (Model Context Protocol) server template using **Cloudflare Workers** with **OAuth 2.1** authentication. Connects to Claude Console via its Custom Connector feature.
+
+> **Why Cloudflare Workers?** Claude's MCP client requires OAuth discovery endpoints (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`) to be served at the **root domain**. Supabase Functions serve routes under `/functions/v1/`, which Claude can't discover. Cloudflare Workers serve routes at the root, making full OAuth 2.1 possible.
+
+## What This Server Does
+
+- **One MCP tool**: `hello` — returns "Live long and prosper!"
+- **OAuth 2.1 auth**: Full authorization server with DCR (Dynamic Client Registration)
+- **Stateless tokens**: KV-backed auth codes and bearer tokens (auto-expiring)
+- **Zero dependencies**: Pure Cloudflare Worker — no npm packages needed
+
+## Architecture
+
+```
+Claude Console
+    │
+    ├── POST /mcp ──────────→ 401 + WWW-Authenticate
+    │
+    ├── GET /.well-known/oauth-protected-resource
+    │   └── Returns: authorization server URL
+    │
+    ├── GET /.well-known/oauth-authorization-server
+    │   └── Returns: /authorize, /token, /register endpoints
+    │
+    ├── POST /register (DCR) ─→ Client registered in KV
+    │
+    ├── GET /authorize ─────→ User enters API key
+    │   └── POST /authorize/complete ─→ Auth code generated, stored in KV
+    │       └── Redirect to Claude callback with code
+    │
+    ├── POST /token ─────────→ Exchanges code for Bearer token (stored in KV)
+    │
+    └── POST /mcp + Bearer ──→ 200: tools/list, tools/call, etc.
+```
 
 ## Prerequisites
 
-- [Supabase CLI](https://supabase.com/docs/guides/cli) installed
-- A [Supabase](https://supabase.com) account
-- A [Claude](https://claude.ai) account with Console access
-- [Deno](https://deno.land) (bundled with Supabase CLI)
+- [Cloudflare account](https://dash.cloudflare.com/sign-up) (free)
+- [Node.js](https://nodejs.org/) 16+
+- [wrangler CLI](https://developers.cloudflare.com/workers/wrangler/)
 
-## Quick Start
+## Setup (Step by Step)
+
+### 1. Install wrangler
 
 ```bash
-# Clone the repository
-git clone https://github.com/your-org/simpleMCPSupabase.git
-cd simpleMCPSupabase
-
-# Log in to Supabase
-supabase login
-
-# Link to the existing project (or create a new one)
-supabase link --project-ref nuuypurumnjddlegljct
+npm install -g wrangler
 ```
 
-> **Creating a new project?** Replace the project ref with your own, and the deployment URL throughout this README will change accordingly.
+### 2. Login to Cloudflare
 
-## Local Development
+```bash
+wrangler login
+```
 
-1. Start the local Supabase stack:
+### 3. Create KV namespace
 
-   ```bash
-   supabase start
-   ```
+```bash
+wrangler kv namespace create MCP_DATA
+```
 
-2. Serve the function locally:
+This outputs a KV namespace ID. Copy it.
 
-   ```bash
-   supabase functions serve hello-mcp
-   ```
+### 4. Configure wrangler.toml
 
-3. Test with curl:
+Edit `cloudflare-worker/wrangler.toml` — replace the KV namespace ID:
 
-   ```bash
-   curl -X POST http://127.0.0.1:54321/functions/v1/hello-mcp \
-     -H "Content-Type: application/json" \
-     -H "Authorization: Bearer test-key" \
-     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}'
-   ```
+```toml
+name = "hello-mcp"
+main = "src/worker.ts"
+compatibility_date = "2024-12-01"
 
-   Expected response: JSON-RPC 2.0 with `serverInfo.name = "hello-mcp"`
+[[kv_namespaces]]
+binding = "MCP_DATA"
+id = "YOUR_KV_NAMESPACE_ID_HERE"
+```
 
-## Deployment
+### 5. Set API key secret
 
-1. Deploy the function to Supabase:
+```bash
+# Generate a random key
+openssl rand -hex 24
 
-   ```bash
-   supabase functions deploy hello-mcp
-   ```
+# Set it as a Worker secret
+wrangler secret put API_KEY
+# Paste the generated key when prompted
+```
 
-2. Set the authentication secret:
+### 6. Deploy
 
-   ```bash
-   supabase secrets set MCP_API_KEY=<your-secure-key>
-   ```
+```bash
+cd cloudflare-worker
+wrangler deploy
+```
 
-   > **Never commit actual secret values.** Use a strong, random key.
+Your server is now live at `https://hello-mcp.YOUR-SUBDOMAIN.workers.dev`.
 
-3. Verify the deployed endpoint:
+## Connecting to Claude Console
 
-   ```bash
-   curl -X POST https://nuuypurumnjddlegljct.supabase.co/functions/v1/hello-mcp \
-     -H "Content-Type: application/json" \
-     -H "Authorization: Bearer <your-MCP_API_KEY>" \
-     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}'
-   ```
+1. Open [Claude](https://claude.ai) → **Settings** → **Connectors**
+2. Click **"Add custom connector"**
+3. Enter URL: `https://hello-mcp.YOUR-SUBDOMAIN.workers.dev/mcp`
+4. Click **Add**
+5. Claude discovers OAuth automatically — a browser opens
+6. Enter your API key when prompted
+7. Done! The `hello` tool is now available in Claude
 
-## Claude Console Configuration
+## Endpoints
 
-To connect this MCP server to Claude:
+| Path | Method | Auth | Purpose |
+|------|--------|------|---------|
+| `/mcp` | POST | Bearer token | MCP JSON-RPC endpoint |
+| `/.well-known/oauth-protected-resource` | GET | None | Protected Resource Metadata (RFC 9728) |
+| `/.well-known/oauth-authorization-server` | GET | None | OAuth Server Metadata (RFC 8414) |
+| `/register` | POST | None | Dynamic Client Registration (DCR) |
+| `/authorize` | GET | None | Login page (user enters API key) |
+| `/authorize/complete` | POST | API key | Validates key, generates auth code |
+| `/token` | POST | Auth code | Exchanges code for Bearer token |
+| `/health` | GET | None | Health check |
 
-1. Go to **Claude Console** → **Settings** → **Connectors** → **MCP Servers**
-2. Add a new MCP server with these values:
-   - **Name:** `HelloElcio`
-   - **URL:** `https://nuuypurumnjddlegljct.supabase.co/functions/v1/hello-mcp`
-   - **Authorization:** Bearer Token
-   - **Token:** `<your MCP_API_KEY value>`
-3. Save and wait for the connection to establish
-4. In a Claude conversation, the `hello` tool should now be available
-5. Invoke the tool — you should receive: **"Live long and prosper!"**
+## Security
 
-## Environment Variables
+- **API key**: Stored as a Cloudflare Worker secret (encrypted, not in code)
+- **Auth codes**: Stored in KV with 5-minute TTL (auto-deleted after use)
+- **Bearer tokens**: Stored in KV with 1-hour TTL
+- **Refresh tokens**: Stored in KV with 30-day TTL
+- **Client registrations**: Stored in KV with 1-year TTL
 
-| Variable | Description | Set via |
-|----------|-------------|---------|
-| `MCP_API_KEY` | Bearer token for MCP authentication | `supabase secrets set MCP_API_KEY=<value>` |
+All state is in Cloudflare KV with automatic expiration — no manual cleanup needed.
 
 ## Project Structure
 
 ```
-supabase/
-├── config.toml                    # Function config (verify_jwt = false)
+cloudflare-worker/
+├── wrangler.toml          # Cloudflare Worker config + KV binding
+└── src/
+    └── worker.ts          # MCP server + OAuth 2.1 authorization server
+
+supabase/                  # (Legacy) Supabase Functions version (authless)
+├── config.toml
 └── functions/
-    ├── hello-mcp/
-    │   └── index.ts               # MCP server implementation
-    └── .env                       # Local dev secrets (gitignored)
+    └── hello-mcp/
+        └── index.ts
 ```
 
-## How It Works
+## Extending This Template
 
-This server implements the MCP (Model Context Protocol) using a hand-rolled JSON-RPC 2.0 handler. The official MCP SDK was avoided due to Deno compatibility issues with its npm imports.
+To add more tools, edit the `handleMcp` function in `src/worker.ts`:
 
-**Key design choices:**
+```typescript
+case "tools/list":
+  return json({
+    jsonrpc: "2.0", id,
+    result: {
+      tools: [
+        {
+          name: "hello",
+          description: "Returns a greeting",
+          inputSchema: { type: "object", properties: {}, required: [] },
+        },
+        {
+          name: "your_tool",
+          description: "What your tool does",
+          inputSchema: {
+            type: "object",
+            properties: { param1: { type: "string", description: "..." } },
+            required: ["param1"],
+          },
+        },
+      ],
+    },
+  });
 
-- **Hand-rolled protocol** — Direct JSON-RPC parsing instead of SDK dependency
-- **Stateless** — Each request creates a fresh server instance; no session tracking
-- **Supabase Edge Functions** — Deno runtime on Supabase's serverless platform
-- **Custom auth** — Bearer token validated before any JSON-RPC processing
+case "tools/call":
+  if (params?.name === "your_tool") {
+    // Your logic here
+    return json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "result" }] } });
+  }
+```
 
-**Supported methods:**
+## Key Learnings
 
-| Method | Description |
-|--------|-------------|
-| `initialize` | MCP handshake — returns server capabilities |
-| `tools/list` | Lists available tools (just `hello`) |
-| `tools/call` | Invokes a tool — `hello` returns "Live long and prosper!" |
-| `ping` | Health check |
-
-**CORS:** Enabled for cross-origin requests from Claude's browser connector. Headers include `authorization`, `mcp-session-id`, and `mcp-protocol-version`.
+1. **Claude requires well-known endpoints at the root domain** — Supabase Functions can't serve these
+2. **Cloudflare Workers are ideal for MCP servers** — routes at root, free tier, KV for state
+3. **Claude supports the MCP OAuth 2.1 auth spec** (including DCR) — if discovery endpoints are correctly placed
+4. **The MCP endpoint returns 401 + `WWW-Authenticate`** header with `resource_metadata` pointing to the PRM
+5. **Claude's OAuth callback URL is `https://claude.ai/api/mcp/auth_callback`**
 
 ## License
 
