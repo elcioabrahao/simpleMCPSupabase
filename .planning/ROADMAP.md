@@ -7,7 +7,7 @@
 
 ## Phases
 
-- [ ] **Phase 1: Core MCP Server** - Working, protocol-compliant MCP server with auth that passes MCP Inspector validation
+- [x] **Phase 1: Core MCP Server** - Working, protocol-compliant MCP server with auth that passes MCP Inspector validation
 - [ ] **Phase 2: Deployment & Claude Integration** - Deployed to Supabase, connected to Claude Console, documented
 
 ## Phase Details
@@ -35,7 +35,7 @@
 **Plans**: 1 plan
 
 Plans:
-- [ ] 01-core-mcp-server-01-PLAN.md — Implement MCP server function with auth and CORS
+- [x] 01-core-mcp-server-01-PLAN.md — Implement MCP server function with auth and CORS
 
 ### Phase 2: Deployment & Claude Integration
 
@@ -58,26 +58,26 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Core MCP Server | 0/1 | Planning complete | - |
+| 1. Core MCP Server | 1/1 | Complete | 2026-04-09 |
 | 2. Deployment & Claude Integration | 0/TBD | Not started | - |
 
 ## Coverage
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| MCP-01 | Phase 1 | Pending |
-| MCP-02 | Phase 1 | Pending |
-| MCP-03 | Phase 1 | Pending |
-| MCP-04 | Phase 1 | Pending |
-| MCP-05 | Phase 1 | Pending |
-| AUTH-01 | Phase 1 | Pending |
-| AUTH-02 | Phase 1 | Pending |
-| AUTH-03 | Phase 1 | Pending |
-| AUTH-04 | Phase 1 | Pending |
-| TRANS-01 | Phase 1 | Pending |
-| TRANS-02 | Phase 1 | Pending |
-| TRANS-03 | Phase 1 | Pending |
-| TRANS-04 | Phase 1 | Pending |
+| MCP-01 | Phase 1 | Complete |
+| MCP-02 | Phase 1 | Complete |
+| MCP-03 | Phase 1 | Complete |
+| MCP-04 | Phase 1 | Complete |
+| MCP-05 | Phase 1 | Complete |
+| AUTH-01 | Phase 1 | Complete |
+| AUTH-02 | Phase 1 | Complete |
+| AUTH-03 | Phase 1 | Complete |
+| AUTH-04 | Phase 1 | Complete |
+| TRANS-01 | Phase 1 | Complete |
+| TRANS-02 | Phase 1 | Complete |
+| TRANS-03 | Phase 1 | Complete |
+| TRANS-04 | Phase 1 | Complete |
 | DOC-01 | Phase 2 | Pending |
 | DOC-02 | Phase 2 | Pending |
 | DOC-03 | Phase 2 | Pending |

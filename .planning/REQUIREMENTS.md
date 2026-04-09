@@ -9,25 +9,25 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### MCP Protocol
 
-- [ ] **MCP-01**: Server responds to `initialize` request with server info and capabilities
-- [ ] **MCP-02**: Server responds to `tools/list` with available tools (hello tool)
-- [ ] **MCP-03**: Server responds to `tools/call` by returning "Live long and prosper!"
-- [ ] **MCP-04**: All responses follow JSON-RPC 2.0 format (id, jsonrpc, result/error)
-- [ ] **MCP-05**: Server responds to `ping` with empty result
+- [x] **MCP-01**: Server responds to `initialize` request with server info and capabilities
+- [x] **MCP-02**: Server responds to `tools/list` with available tools (hello tool)
+- [x] **MCP-03**: Server responds to `tools/call` by returning "Live long and prosper!"
+- [x] **MCP-04**: All responses follow JSON-RPC 2.0 format (id, jsonrpc, result/error)
+- [x] **MCP-05**: Server responds to `ping` with empty result
 
 ### Authentication
 
-- [ ] **AUTH-01**: Bearer token is validated in function body before processing requests
-- [ ] **AUTH-02**: MCP_API_KEY is read from environment variables (Supabase secrets)
-- [ ] **AUTH-03**: Invalid/missing token returns 401 Unauthorized
-- [ ] **AUTH-04**: Supabase config.toml sets verify_jwt = false to bypass gateway JWT
+- [x] **AUTH-01**: Bearer token is validated in function body before processing requests
+- [x] **AUTH-02**: MCP_API_KEY is read from environment variables (Supabase secrets)
+- [x] **AUTH-03**: Invalid/missing token returns 401 Unauthorized
+- [x] **AUTH-04**: Supabase config.toml sets verify_jwt = false to bypass gateway JWT
 
 ### Transport
 
-- [ ] **TRANS-01**: Supabase Edge Function handles HTTP POST with JSON-RPC body
-- [ ] **TRANS-02**: CORS headers include mcp-session-id and mcp-protocol-version
-- [ ] **TRANS-03**: Server operates in stateless mode (no session tracking)
-- [ ] **TRANS-04**: Notifications return 202 with no body
+- [x] **TRANS-01**: Supabase Edge Function handles HTTP POST with JSON-RPC body
+- [x] **TRANS-02**: CORS headers include mcp-session-id and mcp-protocol-version
+- [x] **TRANS-03**: Server operates in stateless mode (no session tracking)
+- [x] **TRANS-04**: Notifications return 202 with no body
 
 ### Documentation
 
@@ -69,19 +69,19 @@ Roadmap: `.planning/ROADMAP.md`
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| MCP-01 | Phase 1: Core MCP Server | Pending |
-| MCP-02 | Phase 1: Core MCP Server | Pending |
-| MCP-03 | Phase 1: Core MCP Server | Pending |
-| MCP-04 | Phase 1: Core MCP Server | Pending |
-| MCP-05 | Phase 1: Core MCP Server | Pending |
-| AUTH-01 | Phase 1: Core MCP Server | Pending |
-| AUTH-02 | Phase 1: Core MCP Server | Pending |
-| AUTH-03 | Phase 1: Core MCP Server | Pending |
-| AUTH-04 | Phase 1: Core MCP Server | Pending |
-| TRANS-01 | Phase 1: Core MCP Server | Pending |
-| TRANS-02 | Phase 1: Core MCP Server | Pending |
-| TRANS-03 | Phase 1: Core MCP Server | Pending |
-| TRANS-04 | Phase 1: Core MCP Server | Pending |
+| MCP-01 | Phase 1: Core MCP Server | Complete |
+| MCP-02 | Phase 1: Core MCP Server | Complete |
+| MCP-03 | Phase 1: Core MCP Server | Complete |
+| MCP-04 | Phase 1: Core MCP Server | Complete |
+| MCP-05 | Phase 1: Core MCP Server | Complete |
+| AUTH-01 | Phase 1: Core MCP Server | Complete |
+| AUTH-02 | Phase 1: Core MCP Server | Complete |
+| AUTH-03 | Phase 1: Core MCP Server | Complete |
+| AUTH-04 | Phase 1: Core MCP Server | Complete |
+| TRANS-01 | Phase 1: Core MCP Server | Complete |
+| TRANS-02 | Phase 1: Core MCP Server | Complete |
+| TRANS-03 | Phase 1: Core MCP Server | Complete |
+| TRANS-04 | Phase 1: Core MCP Server | Complete |
 | DOC-01 | Phase 2: Deployment & Claude Integration | Pending |
 | DOC-02 | Phase 2: Deployment & Claude Integration | Pending |
 | DOC-03 | Phase 2: Deployment & Claude Integration | Pending |
@@ -91,4 +91,4 @@ Roadmap: `.planning/ROADMAP.md`
 
 ---
 *Requirements defined: 2026-04-09*
-*Last updated: 2026-04-09 after initial definition*
+*Last updated: 2026-04-09 — Phase 1 complete, 13 requirements verified*
